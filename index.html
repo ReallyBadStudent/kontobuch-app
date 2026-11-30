@@ -152,9 +152,9 @@
   <div class="abschnitt" style="margin-top:6px"><h2 style="font-size:28px">To-dos</h2></div>
   <div class="kal">
     <div class="kalkopf">
-      <button id="tVor" aria-label="Voriger Monat">‹</button>
+      <button id="tVor" aria-label="Vorige Woche">‹</button>
       <div class="monat" id="tMonat"></div>
-      <button id="tNach" aria-label="Nächster Monat">›</button>
+      <button id="tNach" aria-label="Nächste Woche">›</button>
     </div>
     <div class="raster" id="tRaster"></div>
   </div>
@@ -317,13 +317,30 @@ function kalender(r, kopf, m, gew, punkt) {
 // To-dos als Kalender: Ein To-do erscheint ab dem Tag, an dem es angelegt wurde, und wandert jeden Tag mit,
 // solange es offen ist. Erledigte (grün, durchgestrichen) bleiben nur an dem Tag stehen, an dem sie abgehakt wurden.
 let tGewaehlt = heute();
-let tMonat = new Date(); tMonat.setDate(1);
+const plusTage = (d, n) => { const x = new Date(d + "T12:00"); x.setDate(x.getDate() + n); return iso(x); };
+// Eine Kalenderzeile: die Woche (Mo–So), in der der gewählte Tag liegt
+function woche(r, kopf, gew, punkt) {
+  const h = heute();
+  const mo = plusTage(gew, -((new Date(gew + "T12:00").getDay() + 6) % 7));
+  const tage = [...Array(7)].map((_, i) => plusTage(mo, i));
+  const m1 = new Date(tage[0] + "T12:00"), m2 = new Date(tage[6] + "T12:00");
+  kopf.textContent = m1.getMonth() === m2.getMonth() ? `${MONATE[m1.getMonth()]} ${m1.getFullYear()}`
+    : `${MONATE[m1.getMonth()].slice(0, 3)} – ${MONATE[m2.getMonth()].slice(0, 3)} ${m2.getFullYear()}`;
+  r.innerHTML = "";
+  ["Mo","Di","Mi","Do","Fr","Sa","So"].forEach(w => r.insertAdjacentHTML("beforeend", `<div class="wt">${w}</div>`));
+  tage.forEach(d => {
+    const f = punkt(d);
+    const k = ["tag", d === h ? "heute" : "", d === gew ? "gewaehlt" : ""].join(" ");
+    const p = f !== null ? `<span class="punkt ${f}"></span>` : `<span class="punkt" style="visibility:hidden"></span>`;
+    r.insertAdjacentHTML("beforeend", `<button class="${k}" data-d="${d}">${Number(d.slice(8))}${p}</button>`);
+  });
+}
 const amTag = (t, d) => t.erstellt <= d && (!t.fertig || t.erledigtAm >= d);
 const fertigAm = (t, d) => t.fertig && t.erledigtAm === d;
 
 function zeigeTodos() {
   const h = heute();
-  kalender($("#tRaster"), $("#tMonat"), tMonat, tGewaehlt, (d) => {
+  woche($("#tRaster"), $("#tMonat"), tGewaehlt, (d) => {
     if (daten.todos.some(t => fertigAm(t, d))) return "pos";            // grün: an dem Tag etwas erledigt
     if (daten.todos.some(t => t.erstellt === d)) return "";             // grau: an dem Tag etwas Neues
     return null;
@@ -386,8 +403,8 @@ $("#todoForm").onsubmit = (e) => {
   daten.todos.push({ id: id(), text: t, fertig: false, erstellt: tGewaehlt, erledigtAm: null });
   $("#todoText").value = ""; speichern(); zeigeTodos();
 };
-$("#tVor").onclick = () => { tMonat.setMonth(tMonat.getMonth() - 1); zeigeTodos(); };
-$("#tNach").onclick = () => { tMonat.setMonth(tMonat.getMonth() + 1); zeigeTodos(); };
+$("#tVor").onclick = () => { tGewaehlt = plusTage(tGewaehlt, -7); zeigeTodos(); };
+$("#tNach").onclick = () => { tGewaehlt = plusTage(tGewaehlt, 7); zeigeTodos(); };
 $("#tRaster").onclick = (e) => { const t = e.target.closest("[data-d]"); if (t) { tGewaehlt = t.dataset.d; zeigeTodos(); } };
 $("#todos").onclick = (e) => {
   const h = e.target.closest("[data-haken]"), w = e.target.closest("[data-todoweg]");
@@ -429,7 +446,7 @@ $("#datei").onchange = async (e) => {
 
 // Um Mitternacht / beim Zurückkehren in die App auf den neuen Tag springen
 let letzterTag = heute();
-const tagCheck = () => { if (heute() !== letzterTag) { if (gewaehlt === letzterTag) gewaehlt = heute(); if (tGewaehlt === letzterTag) tGewaehlt = heute(); letzterTag = heute(); monat = new Date(); monat.setDate(1); tMonat = new Date(); tMonat.setDate(1); alles(); } };
+const tagCheck = () => { if (heute() !== letzterTag) { if (gewaehlt === letzterTag) gewaehlt = heute(); if (tGewaehlt === letzterTag) tGewaehlt = heute(); letzterTag = heute(); monat = new Date(); monat.setDate(1); alles(); } };
 document.addEventListener("visibilitychange", tagCheck); setInterval(tagCheck, 60000);
 
 // ---------- Code-Sperre ----------
