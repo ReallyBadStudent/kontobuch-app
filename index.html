@@ -149,7 +149,16 @@
 
 <!-- TO-DO -->
 <section class="seite" id="s-todo">
-  <div class="abschnitt" style="margin-top:6px"><h2 style="font-size:28px">To-dos</h2><span id="todoZahl"></span></div>
+  <div class="abschnitt" style="margin-top:6px"><h2 style="font-size:28px">To-dos</h2></div>
+  <div class="kal">
+    <div class="kalkopf">
+      <button id="tVor" aria-label="Voriger Monat">‹</button>
+      <div class="monat" id="tMonat"></div>
+      <button id="tNach" aria-label="Nächster Monat">›</button>
+    </div>
+    <div class="raster" id="tRaster"></div>
+  </div>
+  <div class="abschnitt"><h2 id="todoTitel">Heute</h2><span id="todoZahl"></span></div>
   <form class="todoein" id="todoForm">
     <input id="todoText" placeholder="Neue Aufgabe …" autocomplete="off">
     <button type="submit" aria-label="Hinzufügen">+</button>
@@ -222,6 +231,18 @@ const leer = { start: null, startDatum: null, buchungen: [], todos: [] };
 let daten;
 try { daten = Object.assign({}, leer, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch { daten = { ...leer }; }
 const speichern = () => { try { localStorage.setItem(KEY, JSON.stringify(daten)); } catch {} };
+// Ältere To-dos (vor der Kalender-Ansicht) bekommen heute als Datum
+const ergaenzeTodos = () => {
+  const d = (() => { const x = new Date(); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; })();
+  let neu = false;
+  daten.todos.forEach(t => {
+    if (!t.erstellt) { t.erstellt = d; neu = true; }
+    if (t.fertig && !t.erledigtAm) { t.erledigtAm = d; neu = true; }
+    if (!t.fertig && t.erledigtAm) { t.erledigtAm = null; neu = true; }
+  });
+  if (neu) speichern();
+};
+ergaenzeTodos();
 
 // ---------- Hilfen ----------
 const $ = (s) => document.querySelector(s);
@@ -256,20 +277,11 @@ function zeigeKonto() {
   } else $("#standTag").textContent = new Date().toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
   // Kalender
-  $("#monat").textContent = `${MONATE[monat.getMonth()]} ${monat.getFullYear()}`;
-  const r = $("#raster"); r.innerHTML = "";
-  ["Mo","Di","Mi","Do","Fr","Sa","So"].forEach(w => r.insertAdjacentHTML("beforeend", `<div class="wt">${w}</div>`));
-  const versatz = (monat.getDay() + 6) % 7;
-  for (let i = 0; i < versatz; i++) r.insertAdjacentHTML("beforeend", `<div class="tag leer"></div>`);
-  const tage = new Date(monat.getFullYear(), monat.getMonth() + 1, 0).getDate();
-  for (let t = 1; t <= tage; t++) {
-    const d = iso(new Date(monat.getFullYear(), monat.getMonth(), t));
+  kalender($("#raster"), $("#monat"), monat, gewaehlt, (d) => {
+    if (!daten.buchungen.some(b => b.datum === d)) return null;
     const summe = daten.buchungen.filter(b => b.datum === d).reduce((s, b) => s + b.betrag, 0);
-    const hat = daten.buchungen.some(b => b.datum === d);
-    const k = ["tag", d === h ? "heute" : "", d === gewaehlt ? "gewaehlt" : ""].join(" ");
-    const p = hat ? `<span class="punkt ${summe < 0 ? "neg" : summe > 0 ? "pos" : ""}"></span>` : `<span class="punkt" style="visibility:hidden"></span>`;
-    r.insertAdjacentHTML("beforeend", `<button class="${k}" data-d="${d}">${t}${p}</button>`);
-  }
+    return summe < 0 ? "neg" : summe > 0 ? "pos" : "";
+  });
 
   // Buchungen des Tages
   $("#tagTitel").textContent = gewaehlt === h ? "Heute" : tagDat.toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "long" });
@@ -284,16 +296,52 @@ function zeigeKonto() {
     </div>`).join("") : `<div class="hinweis">Noch keine Einträge an diesem Tag.</div>`;
 }
 
+// Monatskalender zeichnen; punkt(d) liefert null (kein Punkt) oder eine Farbklasse ("pos", "neg", "")
+function kalender(r, kopf, m, gew, punkt) {
+  const h = heute();
+  kopf.textContent = `${MONATE[m.getMonth()]} ${m.getFullYear()}`;
+  r.innerHTML = "";
+  ["Mo","Di","Mi","Do","Fr","Sa","So"].forEach(w => r.insertAdjacentHTML("beforeend", `<div class="wt">${w}</div>`));
+  const versatz = (m.getDay() + 6) % 7;
+  for (let i = 0; i < versatz; i++) r.insertAdjacentHTML("beforeend", `<div class="tag leer"></div>`);
+  const tage = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
+  for (let t = 1; t <= tage; t++) {
+    const d = iso(new Date(m.getFullYear(), m.getMonth(), t));
+    const f = punkt(d);
+    const k = ["tag", d === h ? "heute" : "", d === gew ? "gewaehlt" : ""].join(" ");
+    const p = f !== null ? `<span class="punkt ${f}"></span>` : `<span class="punkt" style="visibility:hidden"></span>`;
+    r.insertAdjacentHTML("beforeend", `<button class="${k}" data-d="${d}">${t}${p}</button>`);
+  }
+}
+
+// To-dos als Kalender: Ein To-do erscheint ab dem Tag, an dem es angelegt wurde, und wandert jeden Tag mit,
+// solange es offen ist. Erledigte (grün, durchgestrichen) bleiben nur an dem Tag stehen, an dem sie abgehakt wurden.
+let tGewaehlt = heute();
+let tMonat = new Date(); tMonat.setDate(1);
+const amTag = (t, d) => t.erstellt <= d && (!t.fertig || t.erledigtAm >= d);
+const fertigAm = (t, d) => t.fertig && t.erledigtAm === d;
+
 function zeigeTodos() {
-  const offen = daten.todos.filter(t => !t.fertig).length;
-  $("#todoZahl").textContent = daten.todos.length ? `${offen} offen` : "";
-  const sortiert = [...daten.todos].sort((a, b) => a.fertig - b.fertig);
-  $("#todos").innerHTML = sortiert.length ? sortiert.map(t => `
-    <div class="zeile ${t.fertig ? "erledigt" : ""}">
-      <button class="haken" data-haken="${t.id}">${t.fertig ? "✓" : ""}</button>
+  const h = heute();
+  kalender($("#tRaster"), $("#tMonat"), tMonat, tGewaehlt, (d) => {
+    if (daten.todos.some(t => fertigAm(t, d))) return "pos";            // grün: an dem Tag etwas erledigt
+    if (daten.todos.some(t => t.erstellt === d)) return "";             // grau: an dem Tag etwas Neues
+    return null;
+  });
+  $("#todoTitel").textContent = tGewaehlt === h ? "Heute"
+    : new Date(tGewaehlt + "T12:00").toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "long" });
+  const liste = daten.todos.filter(t => amTag(t, tGewaehlt));
+  const offen = liste.filter(t => !fertigAm(t, tGewaehlt));
+  const fertig = liste.filter(t => fertigAm(t, tGewaehlt));
+  $("#todoZahl").textContent = liste.length ? `${offen.length} offen` : "";
+  $("#todos").innerHTML = liste.length ? [...offen, ...fertig].map(t => {
+    const f = fertigAm(t, tGewaehlt);
+    return `
+    <div class="zeile ${f ? "erledigt" : ""}">
+      <button class="haken" data-haken="${t.id}">${f ? "✓" : ""}</button>
       <div class="text">${esc(t.text)}</div>
       <button class="weg" data-todoweg="${t.id}" aria-label="Löschen">×</button>
-    </div>`).join("") : `<div class="hinweis">Keine Aufgaben. Schön!</div>`;
+    </div>`; }).join("") : `<div class="hinweis">Keine Aufgaben an diesem Tag.</div>`;
 }
 const esc = (s) => String(s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const alles = () => { zeigeKonto(); zeigeTodos(); };
@@ -335,11 +383,19 @@ $("#buchungen").onclick = (e) => {
 
 $("#todoForm").onsubmit = (e) => {
   e.preventDefault(); const t = $("#todoText").value.trim(); if (!t) return;
-  daten.todos.push({ id: id(), text: t, fertig: false }); $("#todoText").value = ""; speichern(); zeigeTodos();
+  daten.todos.push({ id: id(), text: t, fertig: false, erstellt: tGewaehlt, erledigtAm: null });
+  $("#todoText").value = ""; speichern(); zeigeTodos();
 };
+$("#tVor").onclick = () => { tMonat.setMonth(tMonat.getMonth() - 1); zeigeTodos(); };
+$("#tNach").onclick = () => { tMonat.setMonth(tMonat.getMonth() + 1); zeigeTodos(); };
+$("#tRaster").onclick = (e) => { const t = e.target.closest("[data-d]"); if (t) { tGewaehlt = t.dataset.d; zeigeTodos(); } };
 $("#todos").onclick = (e) => {
   const h = e.target.closest("[data-haken]"), w = e.target.closest("[data-todoweg]");
-  if (h) { const t = daten.todos.find(x => x.id === h.dataset.haken); t.fertig = !t.fertig; }
+  if (h) {
+    const t = daten.todos.find(x => x.id === h.dataset.haken);
+    if (fertigAm(t, tGewaehlt)) { t.fertig = false; t.erledigtAm = null; }   // Haken wieder weg
+    else { t.fertig = true; t.erledigtAm = tGewaehlt; }                       // an diesem Tag erledigt
+  }
   if (w) daten.todos = daten.todos.filter(x => x.id !== w.dataset.todoweg);
   if (h || w) { speichern(); zeigeTodos(); }
 };
@@ -366,14 +422,14 @@ $("#datei").onchange = async (e) => {
   const f = e.target.files[0]; if (!f) return;
   try { const neu = JSON.parse(await f.text());
     if (!Array.isArray(neu.buchungen)) throw 0;
-    if (confirm("Sicherung laden? Die jetzigen Daten werden ersetzt.")) { daten = Object.assign({}, leer, neu); speichern(); alles(); }
+    if (confirm("Sicherung laden? Die jetzigen Daten werden ersetzt.")) { daten = Object.assign({}, leer, neu); ergaenzeTodos(); speichern(); alles(); }
   } catch { alert("Das ist keine gültige Kontobuch-Sicherung."); }
   e.target.value = "";
 };
 
 // Um Mitternacht / beim Zurückkehren in die App auf den neuen Tag springen
 let letzterTag = heute();
-const tagCheck = () => { if (heute() !== letzterTag) { if (gewaehlt === letzterTag) gewaehlt = heute(); letzterTag = heute(); monat = new Date(); monat.setDate(1); zeigeKonto(); } };
+const tagCheck = () => { if (heute() !== letzterTag) { if (gewaehlt === letzterTag) gewaehlt = heute(); if (tGewaehlt === letzterTag) tGewaehlt = heute(); letzterTag = heute(); monat = new Date(); monat.setDate(1); tMonat = new Date(); tMonat.setDate(1); alles(); } };
 document.addEventListener("visibilitychange", tagCheck); setInterval(tagCheck, 60000);
 
 // ---------- Code-Sperre ----------
